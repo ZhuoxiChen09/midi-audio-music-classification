@@ -50,3 +50,21 @@ def test_prediction_formats(tmp_path):
     with pytest.raises(ValueError, match="fmt"):
         write_submission_predictions(predictions, path, fmt="other")
     assert json.loads(path.read_text(encoding="utf-8")) == normalized
+
+
+@pytest.mark.parametrize("fmt", ["repr", "json"])
+@pytest.mark.parametrize("paths", [("./clip.wav", "clip.wav"), ("clip.wav", "./clip.wav")])
+def test_audio_path_collision_preserves_output(tmp_path, fmt, paths):
+    from baseline import write_submission_predictions
+
+    predictions = {paths[0]: {"piano": 0.2}, paths[1]: {"piano": 0.9}}
+    output = tmp_path / "predictions.json"
+    # Both keys are valid when the caller requests the original paths.
+    write_submission_predictions(predictions, output, fmt=fmt)
+    original = output.read_bytes()
+    parse = json.loads if fmt == "json" else ast.literal_eval
+    assert parse(original.decode("utf-8")) == predictions
+
+    with pytest.raises(ValueError, match="duplicate audio path"):
+        write_submission_predictions(predictions, output, normalize_audio_paths=True, fmt=fmt)
+    assert output.read_bytes() == original

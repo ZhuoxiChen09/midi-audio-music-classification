@@ -112,10 +112,12 @@ def write_submission_predictions(predictions, outpath, normalize_audio_paths=Fal
     """Save course-compatible literals by default, or opt into standard JSON."""
     serializable = predictions
     if normalize_audio_paths:
-        serializable = {
-            (k[2:] if isinstance(k, str) and k.startswith("./") else k): v
-            for k, v in predictions.items()
-        }
+        serializable = {}
+        for key, value in predictions.items():
+            path = key.removeprefix("./") if isinstance(key, str) else key
+            if path in serializable:
+                raise ValueError("duplicate audio path after removing './' prefix")
+            serializable[path] = value
     if fmt == "repr":
         content = repr(serializable)
     elif fmt == "json":
