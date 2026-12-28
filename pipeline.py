@@ -1058,6 +1058,14 @@ def train_task1_ast_kfold(
     return ckpts
 
 
+def _ast_time_shifts(input_values: torch.Tensor, count: int) -> List[int]:
+    """Include the original once and balance time shifts around it for odd counts."""
+    if count <= 1 or input_values.dim() != 3:
+        return [0]
+    step = max(1, input_values.shape[1] // 20)
+    return [(i - count // 2) * step for i in range(count)]
+
+
 @torch.no_grad()
 def _predict_task1_ast_probs(ckpt: dict, paths: List[str], batch_size: int = T1_AST_EVAL_BATCH, tta_shifts: int = 3) -> np.ndarray:
     device = _device()
@@ -1074,11 +1082,7 @@ def _predict_task1_ast_probs(ckpt: dict, paths: List[str], batch_size: int = T1_
         input_values = batch["input_values"].to(device, non_blocking=True)
         accum = None
         # Per-batch TTA: shift the feature-level time axis by small amounts.
-        shifts = [0]
-        if tta_shifts > 1 and input_values.dim() == 3:
-            step = max(1, input_values.shape[1] // 20)
-            for k in range(1, tta_shifts):
-                shifts.append((k - tta_shifts // 2) * step)
+        shifts = _ast_time_shifts(input_values, tta_shifts)
         for sh in shifts:
             iv = input_values if sh == 0 else torch.roll(input_values, shifts=sh, dims=1)
             with torch.amp.autocast("cuda", enabled=_amp_enabled()):
@@ -1941,11 +1945,7 @@ def _predict_task3_ast_probs(ckpt: dict, test_keys: List[str], batch_size: int =
     probs, paths = [], []
     for batch in tqdm(loader, desc="T3-V2 AST predict"):
         input_values = batch["input_values"].to(device, non_blocking=True)
-        shifts = [0]
-        if tta_shifts > 1 and input_values.dim() == 3:
-            step = max(1, input_values.shape[1] // 20)
-            for k in range(1, tta_shifts):
-                shifts.append((k - tta_shifts // 2) * step)
+        shifts = _ast_time_shifts(input_values, tta_shifts)
         accum = None
         for sh in shifts:
             iv = input_values if sh == 0 else torch.roll(input_values, shifts=sh, dims=1)
