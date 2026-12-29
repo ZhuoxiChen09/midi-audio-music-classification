@@ -27,6 +27,7 @@ Entry points:
 from __future__ import annotations
 
 import ast
+import hashlib
 import math
 import os
 import random
@@ -698,9 +699,11 @@ def _render_midi_to_wave(path: str, sr: int = T1_AST_SR, duration: float = T1_AS
 
 
 def _t1_audio_cache_path(midi_path: str) -> str:
-    os.makedirs(T1_AUDIO_CACHE_DIR, exist_ok=True)
-    base = midi_path.replace("/", "__").replace("\\", "__").replace(".mid", ".npy")
-    return os.path.join(T1_AUDIO_CACHE_DIR, base)
+    # Legacy flattened names can alias distinct tracks, so never reuse them.
+    directory = os.path.join(T1_AUDIO_CACHE_DIR, "v2")
+    os.makedirs(directory, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(midi_path)).hexdigest()
+    return os.path.join(directory, key + ".npy")
 
 
 def _t1_get_wave(midi_path: str) -> np.ndarray:
