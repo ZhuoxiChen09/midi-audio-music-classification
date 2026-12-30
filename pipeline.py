@@ -2019,6 +2019,11 @@ def run3_v2(
         out_path = "predictions3.json"
     print("\n=== Task 3 V2: AST fine-tune + ResNet ensemble ===")
 
+    test_keys = _read_task3_test()
+    expected_paths = set(test_keys)
+    if len(expected_paths) != len(test_keys):
+        raise ValueError("Task 3 test data contains duplicate paths")
+
     if skip_ast_train and os.path.isfile(ast_ckpt):
         ckpt = torch.load(ast_ckpt, map_location="cpu", weights_only=False)
         print(f"Loaded existing AST checkpoint: {ast_ckpt} (val_map={ckpt.get('val_map')})")
@@ -2027,14 +2032,14 @@ def run3_v2(
             epochs=(2 if quick else epochs), quick=quick, save_path=ast_ckpt,
         )
 
-    test_keys = _read_task3_test()
     ast_p, ast_paths = _predict_task3_ast_probs(ckpt, test_keys)
-    # Re-order to match test_keys
-    pi = {p: i for i, p in enumerate(ast_paths)}
-    ast_aligned = np.zeros_like(ast_p)
-    for i, k in enumerate(test_keys):
-        if k in pi:
-            ast_aligned[i] = ast_p[pi[k]]
+    # A missing clip must never become an all-zero prediction.
+    if ast_p.shape != (len(ast_paths), len(TAGS)):
+        raise ValueError("Task 3 AST scores must have one row per path and one column per tag")
+    row_by_path = {path: i for i, path in enumerate(ast_paths)}
+    if len(row_by_path) != len(ast_paths) or row_by_path.keys() != expected_paths:
+        raise ValueError("Task 3 AST must return each requested path exactly once")
+    ast_aligned = ast_p[[row_by_path[path] for path in test_keys]]
 
     if skip_resnet:
         blend = ast_aligned
