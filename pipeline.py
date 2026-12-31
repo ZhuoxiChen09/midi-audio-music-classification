@@ -27,6 +27,7 @@ Entry points:
 from __future__ import annotations
 
 import ast
+import hashlib
 import math
 import os
 import random
@@ -698,9 +699,11 @@ def _render_midi_to_wave(path: str, sr: int = T1_AST_SR, duration: float = T1_AS
 
 
 def _t1_audio_cache_path(midi_path: str) -> str:
-    os.makedirs(T1_AUDIO_CACHE_DIR, exist_ok=True)
-    base = midi_path.replace("/", "__").replace("\\", "__").replace(".mid", ".npy")
-    return os.path.join(T1_AUDIO_CACHE_DIR, base)
+    # Legacy flattened names can alias distinct tracks, so never reuse them.
+    directory = os.path.join(T1_AUDIO_CACHE_DIR, "v2")
+    os.makedirs(directory, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(midi_path)).hexdigest()
+    return os.path.join(directory, key + ".npy")
 
 
 def _t1_get_wave(midi_path: str) -> np.ndarray:
@@ -1058,6 +1061,14 @@ def train_task1_ast_kfold(
     return ckpts
 
 
+def _ast_time_shifts(input_values: torch.Tensor, count: int) -> List[int]:
+    """Include the original once and balance time shifts around it for odd counts."""
+    if count <= 1 or input_values.dim() != 3:
+        return [0]
+    step = max(1, input_values.shape[1] // 20)
+    return [(i - count // 2) * step for i in range(count)]
+
+
 @torch.no_grad()
 def _predict_task1_ast_probs(ckpt: dict, paths: List[str], batch_size: int = T1_AST_EVAL_BATCH, tta_shifts: int = 3) -> np.ndarray:
     device = _device()
@@ -1074,11 +1085,7 @@ def _predict_task1_ast_probs(ckpt: dict, paths: List[str], batch_size: int = T1_
         input_values = batch["input_values"].to(device, non_blocking=True)
         accum = None
         # Per-batch TTA: shift the feature-level time axis by small amounts.
-        shifts = [0]
-        if tta_shifts > 1 and input_values.dim() == 3:
-            step = max(1, input_values.shape[1] // 20)
-            for k in range(1, tta_shifts):
-                shifts.append((k - tta_shifts // 2) * step)
+        shifts = _ast_time_shifts(input_values, tta_shifts)
         for sh in shifts:
             iv = input_values if sh == 0 else torch.roll(input_values, shifts=sh, dims=1)
             with torch.amp.autocast("cuda", enabled=_amp_enabled()):
@@ -1941,11 +1948,7 @@ def _predict_task3_ast_probs(ckpt: dict, test_keys: List[str], batch_size: int =
     probs, paths = [], []
     for batch in tqdm(loader, desc="T3-V2 AST predict"):
         input_values = batch["input_values"].to(device, non_blocking=True)
-        shifts = [0]
-        if tta_shifts > 1 and input_values.dim() == 3:
-            step = max(1, input_values.shape[1] // 20)
-            for k in range(1, tta_shifts):
-                shifts.append((k - tta_shifts // 2) * step)
+        shifts = _ast_time_shifts(input_values, tta_shifts)
         accum = None
         for sh in shifts:
             iv = input_values if sh == 0 else torch.roll(input_values, shifts=sh, dims=1)
@@ -2019,6 +2022,11 @@ def run3_v2(
         out_path = "predictions3.json"
     print("\n=== Task 3 V2: AST fine-tune + ResNet ensemble ===")
 
+    test_keys = _read_task3_test()
+    expected_paths = set(test_keys)
+    if len(expected_paths) != len(test_keys):
+        raise ValueError("Task 3 test data contains duplicate paths")
+
     if skip_ast_train and os.path.isfile(ast_ckpt):
         ckpt = torch.load(ast_ckpt, map_location="cpu", weights_only=False)
         print(f"Loaded existing AST checkpoint: {ast_ckpt} (val_map={ckpt.get('val_map')})")
@@ -2027,14 +2035,14 @@ def run3_v2(
             epochs=(2 if quick else epochs), quick=quick, save_path=ast_ckpt,
         )
 
-    test_keys = _read_task3_test()
     ast_p, ast_paths = _predict_task3_ast_probs(ckpt, test_keys)
-    # Re-order to match test_keys
-    pi = {p: i for i, p in enumerate(ast_paths)}
-    ast_aligned = np.zeros_like(ast_p)
-    for i, k in enumerate(test_keys):
-        if k in pi:
-            ast_aligned[i] = ast_p[pi[k]]
+    # A missing clip must never become an all-zero prediction.
+    if ast_p.shape != (len(ast_paths), len(TAGS)):
+        raise ValueError("Task 3 AST scores must have one row per path and one column per tag")
+    row_by_path = {path: i for i, path in enumerate(ast_paths)}
+    if len(row_by_path) != len(ast_paths) or row_by_path.keys() != expected_paths:
+        raise ValueError("Task 3 AST must return each requested path exactly once")
+    ast_aligned = ast_p[[row_by_path[path] for path in test_keys]]
 
     if skip_resnet:
         blend = ast_aligned

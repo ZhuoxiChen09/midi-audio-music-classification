@@ -68,3 +68,27 @@ def test_audio_path_collision_preserves_output(tmp_path, fmt, paths):
     with pytest.raises(ValueError, match="duplicate audio path"):
         write_submission_predictions(predictions, output, normalize_audio_paths=True, fmt=fmt)
     assert output.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("set/theme.mid", "set__theme.mid"),
+        ("piece.MID", "piece.midi"),
+    ],
+)
+def test_task1_wave_cache_keeps_distinct_paths_and_reuses_renders(tmp_path, monkeypatch, paths):
+    import pipeline
+
+    monkeypatch.setattr(pipeline, "T1_AUDIO_CACHE_DIR", tmp_path)
+    waves = {path: np.array([i], dtype=np.float32) for i, path in enumerate(paths)}
+    rendered = []
+
+    def render(path):
+        rendered.append(path)
+        return waves[path]
+
+    monkeypatch.setattr(pipeline, "_render_midi_to_wave", render)
+    for path in (*paths, *reversed(paths)):
+        np.testing.assert_array_equal(pipeline._t1_get_wave(path), waves[path])
+    assert rendered == list(paths)
