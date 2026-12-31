@@ -49,3 +49,27 @@ def test_reordered_ast_results_follow_test_paths(task3_output, monkeypatch):
     assert list(result) == ["a.wav", "b.wav"]
     assert result["a.wav"] == dict.fromkeys(pipeline.TAGS, 0.25)
     assert result["b.wav"] == dict.fromkeys(pipeline.TAGS, 0.75)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [(0, 0), (-1, 2), (2, -1), (float("nan"), 1), (1, float("inf")), (1e308, 1e308)],
+)
+def test_invalid_blend_weights_stop_before_training(task3_output, monkeypatch, weights):
+    monkeypatch.setattr(pipeline, "train_task3_ast", lambda **kwargs: pytest.fail("started training"))
+    with pytest.raises(ValueError, match="weights"):
+        pipeline.run3_v2(ast_weight=weights[0], resnet_weight=weights[1], out_path=str(task3_output))
+    assert task3_output.read_bytes() == b"previous results"
+
+
+@pytest.mark.parametrize(
+    "ast_weight, resnet_weight, expected",
+    [(3, 1, 0.625), (0, 1, 0.25), (1, 0, 0.75)],
+)
+def test_blend_normalizes_relative_weights(task3_output, monkeypatch, ast_weight, resnet_weight, expected):
+    shape = (2, len(pipeline.TAGS))
+    monkeypatch.setattr(pipeline, "_predict_task3_ast_probs", lambda _, paths: (np.full(shape, 0.75), paths))
+    monkeypatch.setattr(pipeline, "_predict_task3_resnet_probs", lambda paths, **kw: (np.full(shape, 0.25), paths))
+    pipeline.run3_v2(ast_weight=ast_weight, resnet_weight=resnet_weight, out_path=str(task3_output))
+    result = ast.literal_eval(task3_output.read_text(encoding="utf-8"))
+    assert result == {path: dict.fromkeys(pipeline.TAGS, expected) for path in ("a.wav", "b.wav")}

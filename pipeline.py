@@ -2018,6 +2018,12 @@ def run3_v2(
     out_path: str | None = None,
 ) -> str:
     """Fine-tune AST, ensemble with existing ResNet34/EfficientNet checkpoints, write predictions3.json."""
+    if not skip_resnet:
+        # Reject configuration errors before training or the ResNet fallback.
+        total_weight = ast_weight + resnet_weight
+        if ast_weight < 0 or resnet_weight < 0 or not math.isfinite(total_weight) or total_weight == 0:
+            raise ValueError("Task 3 weights must be nonnegative with a finite positive sum")
+
     if out_path is None:
         out_path = "predictions3.json"
     print("\n=== Task 3 V2: AST fine-tune + ResNet ensemble ===")
@@ -2049,8 +2055,7 @@ def run3_v2(
     else:
         try:
             rn_p, _ = _predict_task3_resnet_probs(test_keys, tta_shifts=(1 if quick else 5))
-            w = ast_weight + resnet_weight
-            blend = (ast_weight / w) * ast_aligned + (resnet_weight / w) * rn_p
+            blend = (ast_weight / total_weight) * ast_aligned + (resnet_weight / total_weight) * rn_p
             print(f"[T3-V2] blending AST(w={ast_weight}) + ResNet(w={resnet_weight})")
         except Exception as exc:
             print(f"[T3-V2] ResNet ensemble skipped: {exc}")
